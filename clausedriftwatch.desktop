@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Clause Drift Watch
+Comment=Flag contract clauses whose meaning changed
+Exec=sh -c 'cd "$(dirname "%k")" && ./launch.sh'
+Icon=assets/icon.png
+Terminal=true
+Categories=Utility;

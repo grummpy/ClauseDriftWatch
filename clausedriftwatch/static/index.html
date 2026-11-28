@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clause Drift Watch</title><link rel="icon" href="/assets/icon.png">
+<style>
+:root{--ink:#14213d;--accent:#2a6f97;--bg:#f4f6fa;--card:#fff;--hi:#c62828;--md:#d48806;--lo:#5677a8}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;gap:14px;align-items:center;padding:14px 22px;background:var(--ink);color:#fff}
+header img{width:44px;height:44px}header h1{font-size:20px;margin:0}header p{margin:0;opacity:.8;font-size:13px}
+main{max-width:1100px;margin:0 auto;padding:18px}
+.card{background:var(--card);border-radius:10px;padding:16px;margin-bottom:14px;box-shadow:0 1px 3px #0001}
+.versions{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+textarea{width:100%;height:140px;font:12px ui-monospace,monospace;border:1px solid #cfd6e4;border-radius:6px;padding:6px}
+input[type=text]{width:100%;padding:6px;border:1px solid #cfd6e4;border-radius:6px;margin-bottom:6px}
+button{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:8px 14px;cursor:pointer;font-size:14px}
+button.ghost{background:#e3e9f3;color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.flag{border-left:4px solid var(--lo);background:#eef3fb;padding:8px 12px;border-radius:6px;margin:8px 0}
+.flag.high{border-color:var(--hi);background:#fde2e1}.flag.medium{border-color:var(--md);background:#fff4d6}
+.pill{display:inline-block;font-size:11px;padding:2px 8px;border-radius:10px;background:#e3e9f3;margin-left:6px}
+del{background:#ffd5d5}ins{background:#d4f5dc;text-decoration:none}.meta{color:#5a6475;font-size:12px}
+.diff{font-size:13px;line-height:1.5;margin-top:6px;max-height:220px;overflow:auto}
+.err{color:var(--hi);font-weight:600}
+</style></head><body>
+<header><img src="/assets/icon.png" alt=""><div><h1>Clause Drift Watch</h1><p>Flags clauses whose meaning changed, not just words that moved, with a reason for each flag.</p></div></header>
+<main>
+<div class="card">
+  <div class="row" style="margin-bottom:10px">
+    <b>Contract versions, oldest first.</b> Paste text or choose a .docx, .txt, .md, .html or .pdf file.
+  </div>
+  <div class="versions" id="versions"></div>
+  <div class="row" style="margin-top:10px">
+    <button class="ghost" onclick="addVersion()">+ Add version</button>
+    <button onclick="run()">Compare</button>
+    <button class="ghost" onclick="report()">Open printable report</button>
+    <label class="meta"><input type="checkbox" id="onlyFlagged" checked onchange="render()"> only show flagged clauses</label>
+  </div>
+  <div class="row" style="margin-top:10px"><span class="meta">Try it:</span>
+    <button class="ghost" onclick="loadSample('real-csa')">Real: Common Paper CSA v1 → v2 → v3</button>
+    <button class="ghost" onclick="loadSample('real-mnda')">Real: Common Paper Mutual NDA draft → 1.0</button>
+    <button class="ghost" onclick="loadSample('sample')">Sample (made-up) services agreement</button>
+  </div>
+  <div id="msg"></div>
+</div>
+<div id="out"></div>
+<p class="meta">Runs only on this computer (127.0.0.1). Not legal advice: a lawyer should review flagged clauses.</p>
+</main>
+<script>
+let result=null;
+function esc(s){return (s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function addVersion(label='',text=''){
+  const n=document.querySelectorAll('.ver').length+1, d=document.createElement('div'); d.className='ver';
+  d.innerHTML=`<input type="text" class="lbl" placeholder="Label (e.g. Draft ${n})" value="${esc(label)}"><input type="file" class="file" accept=".docx,.txt,.md,.html,.htm,.pdf"><textarea class="txt" placeholder="…or paste contract text">${esc(text)}</textarea>`;
+  document.getElementById('versions').appendChild(d);
+}
+async function collect(){
+  const vs=[];
+  for(const d of document.querySelectorAll('.ver')){
+    const f=d.querySelector('.file').files[0], label=d.querySelector('.lbl').value;
+    if(f){const b=await f.arrayBuffer();let s='';const u=new Uint8Array(b);for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode.apply(null,u.subarray(i,i+32768));
+      vs.push({label:label||f.name,name:f.name,b64:btoa(s)});}
+    else vs.push({label,text:d.querySelector('.txt').value});
+  }
+  return {versions:vs};
+}
+async function run(){
+  msg('Comparing…');
+  const r=await fetch('/api/compare',{method:'POST',body:JSON.stringify(await collect())}); const j=await r.json();
+  if(!r.ok){msg(j.error,true);return} result=j; msg(''); render();
+}
+async function report(){
+  const r=await fetch('/api/report',{method:'POST',body:JSON.stringify(await collect())});
+  if(!r.ok){msg((await r.json()).error,true);return}
+  const w=window.open('','_blank'); w.document.write(await r.text()); w.document.close();
+}
+async function loadSample(name){
+  const j=await (await fetch('/api/samples?set='+name)).json();
+  document.getElementById('versions').innerHTML=''; j.versions.forEach(v=>addVersion(v.label,v.text)); run();
+}
+function msg(t,err){document.getElementById('msg').innerHTML=t?`<p class="${err?'err':'meta'}">${esc(t)}</p>`:''}
+function render(){
+  if(!result)return; const only=document.getElementById('onlyFlagged').checked; let h='';
+  for(const st of result.steps){
+    const s=st.summary;
+    h+=`<div class="card"><h2 style="margin:0 0 4px">${esc(st.from)} → ${esc(st.to)}</h2><div class="meta">${s.clauses} clauses · `+
+      Object.entries(s.by_status).map(([k,v])=>`${v} ${k}`).join(' · ')+` · flags: <b style="color:var(--hi)">${s.by_severity.high} high</b>, ${s.by_severity.medium} medium, ${s.by_severity.low} low</div>`;
+    for(const c of st.changes){
+      if(only && c.severity==='none')continue;
+      h+=`<div class="flag ${c.severity}"><b>§${esc(c.new_number||c.old_number)} ${esc(c.title||'(untitled)')}</b><span class="pill">${c.status}</span><span class="pill">${c.severity}</span><ul>`+
+        c.flags.map(f=>`<li><b>${f.severity}</b>: ${esc(f.reason)}${f.old?`<div class="meta">was: …${esc(f.old)}…</div>`:''}${f.new?`<div class="meta">now: …${esc(f.new)}…</div>`:''}</li>`).join('')+'</ul>';
+      if(c.diff&&c.diff.length) h+='<div class="diff">'+c.diff.map(([op,t])=>op==='='?esc(t):op==='-'?`<del>${esc(t)}</del>`:`<ins>${esc(t)}</ins>`).join(' ')+'</div>';
+      h+='</div>';
+    }
+    h+='</div>';
+  }
+  document.getElementById('out').innerHTML=h;
+}
+addVersion('Version 1'); addVersion('Version 2');
+</script></body></html>
